@@ -8,6 +8,7 @@ and data synchronization.
 import logging
 import re
 import sys
+import uuid
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -66,6 +67,33 @@ else:
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
+
+# Length of the per-execution TMPDIR name (isolate_tmp_dir). Under a 35-char scratch mount,
+# <scratch>/tmp/<full uuid> is 76 chars and multiprocessing's socket path in it
+# ($TMPDIR/pymp-XXXXXXXX/listener-XXXXXXXX) is 108, over Linux's 107-char AF_UNIX limit; 12 chars
+# gives 52 / 84. 12 hex chars keep 48 random bits, so name collisions are negligible.
+ISOLATED_TMP_DIR_NAME_LENGTH = 12
+
+
+def get_isolated_tmp_dir_name(execution_id: str) -> str:
+    """Returns the short, per-execution tmp directory name used when isolating TMPDIR
+
+    The name is the first 12 hex characters of the execution id if it is a UUID, otherwise
+    of the SHA-256 digest of the execution id. It is never empty.
+
+    Example:
+        0c1cd261-f337-459b-8194-3fa57b5ebd4a -> 0c1cd261f337
+
+    Args:
+        execution_id (str): The demand execution id.
+
+    Returns:
+        tmp directory name for the execution
+    """
+    try:
+        return uuid.UUID(execution_id).hex[:ISOLATED_TMP_DIR_NAME_LENGTH]
+    except ValueError:
+        return sha256_hexdigest(execution_id)[:ISOLATED_TMP_DIR_NAME_LENGTH]
 
 
 @dataclass
@@ -224,17 +252,29 @@ class DemandExecutionContextManager:
 
     @property
     def container_tmp_path(self) -> Path:
-        """Returns the container path for the tmp volume
+        """Returns the container path for the tmp directory (TMPDIR)
+
+        The tmp root is the tmp volume's mount point if one is configured, otherwise
+        ``{scratch mount}/tmp``. By default the tmp root itself is used and is shared by all
+        executions. If ``configuration.isolate_tmp_dir`` is set, a per-execution subdirectory
+        of the tmp root is used instead (see `get_isolated_tmp_dir_name`).
 
         Example:
-            /opt/efs/scratch/tmp
+            /opt/efs/scratch/tmp                    (shared, no tmp volume)
+            /opt/efs/tmp                            (shared, tmp volume)
+            /opt/efs/scratch/tmp/0c1cd261f337       (isolated, no tmp volume)
+            /opt/efs/tmp/0c1cd261f337               (isolated, tmp volume)
 
         Returns:
-            container path for tmp volume
+            container path for tmp directory
         """
         if self.tmp_vol_configuration:
-            return self.tmp_vol_configuration.mount_point_config.mount_point
-        return self.scratch_vol_configuration.mount_point_config.as_mounted_path("tmp")
+            tmp_root = self.tmp_vol_configuration.mount_point_config.mount_point
+        else:
+            tmp_root = self.scratch_vol_configuration.mount_point_config.as_mounted_path("tmp")
+        if self.configuration.isolate_tmp_dir:
+            return tmp_root / get_isolated_tmp_dir_name(self.demand_execution.execution_id)
+        return tmp_root
 
     @property
     def container_shared_path(self) -> Path:
@@ -262,7 +302,7 @@ class DemandExecutionContextManager:
 
     @property
     def efs_tmp_path(self) -> EFSPath:
-        """Returns the global EFS path for tmp data path (scratch)
+        """Returns the global EFS path for tmp data path (see `container_tmp_path`)
 
         Example:
             efs://fs-12345678:/scratch/tmp
@@ -464,7 +504,11 @@ class DemandExecutionContextManager:
             requests.append(RemoveDataPathsRequest(paths=input_paths))
 
         if self.configuration.cleanup_working_dir:
-            requests.append(RemoveDataPathsRequest(paths=[self.efs_working_path]))
+            paths = [self.efs_working_path]
+            # Only an isolated tmp dir belongs to this execution; the shared tmp root does not.
+            if self.configuration.isolate_tmp_dir:
+                paths.append(self.efs_tmp_path)
+            requests.append(RemoveDataPathsRequest(paths=paths))
         return requests
 
     @classmethod
