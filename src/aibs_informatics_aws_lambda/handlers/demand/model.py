@@ -136,10 +136,11 @@ class ContextManagerConfiguration(PydanticBaseModel):
         cleanup_inputs: If True, remove input data after execution.
         cleanup_working_dir: If True, remove working directory after execution.
         isolate_tmp_dir: If True, give each execution its own temp directory
-            (TMPDIR) instead of one shared by all executions, so it is removed
-            with the working directory when cleanup_working_dir is True. It is
-            the ``t`` subdirectory of the working directory, or
-            ``{tmp volume mount}/{execution_id}`` if a tmp volume is configured.
+            (TMPDIR) instead of one shared by all executions, and remove it with
+            the working directory when cleanup_working_dir is True. It is
+            ``{tmp root}/{short id}``, where the tmp root is the tmp volume mount
+            if one is configured, otherwise ``{scratch mount}/tmp``, and the short
+            id is 12 hex characters derived from the execution id.
         env_file_write_mode: How to handle environment variable files.
         input_data_sync_configuration: Configuration for input data sync.
         output_data_sync_configuration: Configuration for output data sync.
