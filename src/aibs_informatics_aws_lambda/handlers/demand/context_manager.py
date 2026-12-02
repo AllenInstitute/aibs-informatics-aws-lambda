@@ -67,6 +67,10 @@ else:
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
+# Per-execution TMPDIR under the working dir (isolate_tmp_dir). Kept short: multiprocessing binds
+# AF_UNIX sockets at $TMPDIR/pymp-XXXXXXXX/listener-XXXXXXXX and Linux caps those at 107 chars.
+ISOLATED_TMP_DIR_NAME = "t"
+
 
 @dataclass
 class BatchEFSConfiguration:
@@ -224,16 +228,28 @@ class DemandExecutionContextManager:
 
     @property
     def container_tmp_path(self) -> Path:
-        """Returns the container path for the tmp volume
+        """Returns the container path for the tmp directory (TMPDIR)
+
+        If ``configuration.isolate_tmp_dir`` is set, the tmp directory is specific to the
+        demand execution; otherwise it is shared by all executions.
 
         Example:
-            /opt/efs/scratch/tmp
+            /opt/efs/scratch/tmp                    (shared, no tmp volume)
+            /opt/efs/tmp                            (shared, tmp volume)
+            /opt/efs/scratch/{EXECUTION_ID}/t       (isolated, no tmp volume)
+            /opt/efs/tmp/{EXECUTION_ID}             (isolated, tmp volume)
 
         Returns:
-            container path for tmp volume
+            container path for tmp directory
         """
+        isolate = self.configuration.isolate_tmp_dir
         if self.tmp_vol_configuration:
-            return self.tmp_vol_configuration.mount_point_config.mount_point
+            tmp_mount_point_config = self.tmp_vol_configuration.mount_point_config
+            if isolate:
+                return tmp_mount_point_config.as_mounted_path(self.demand_execution.execution_id)
+            return tmp_mount_point_config.mount_point
+        if isolate:
+            return self.container_working_path / ISOLATED_TMP_DIR_NAME
         return self.scratch_vol_configuration.mount_point_config.as_mounted_path("tmp")
 
     @property
@@ -262,7 +278,7 @@ class DemandExecutionContextManager:
 
     @property
     def efs_tmp_path(self) -> EFSPath:
-        """Returns the global EFS path for tmp data path (scratch)
+        """Returns the global EFS path for tmp data path (see `container_tmp_path`)
 
         Example:
             efs://fs-12345678:/scratch/tmp
@@ -464,7 +480,11 @@ class DemandExecutionContextManager:
             requests.append(RemoveDataPathsRequest(paths=input_paths))
 
         if self.configuration.cleanup_working_dir:
-            requests.append(RemoveDataPathsRequest(paths=[self.efs_working_path]))
+            paths = [self.efs_working_path]
+            # Without a tmp volume, the isolated tmp dir is inside the working dir.
+            if self.configuration.isolate_tmp_dir and self.tmp_vol_configuration:
+                paths.append(self.efs_tmp_path)
+            requests.append(RemoveDataPathsRequest(paths=paths))
         return requests
 
     @classmethod

@@ -135,6 +135,11 @@ class ContextManagerConfiguration(PydanticBaseModel):
             of using shared scratch. Useful for mutable inputs.
         cleanup_inputs: If True, remove input data after execution.
         cleanup_working_dir: If True, remove working directory after execution.
+        isolate_tmp_dir: If True, give each execution its own temp directory
+            (TMPDIR) instead of one shared by all executions, so it is removed
+            with the working directory when cleanup_working_dir is True. It is
+            the ``t`` subdirectory of the working directory, or
+            ``{tmp volume mount}/{execution_id}`` if a tmp volume is configured.
         env_file_write_mode: How to handle environment variable files.
         input_data_sync_configuration: Configuration for input data sync.
         output_data_sync_configuration: Configuration for output data sync.
@@ -143,6 +148,7 @@ class ContextManagerConfiguration(PydanticBaseModel):
     isolate_inputs: bool = True
     cleanup_inputs: bool = True
     cleanup_working_dir: bool = True
+    isolate_tmp_dir: bool = False
     env_file_write_mode: EnvFileWriteMode = EnvFileWriteMode.ALWAYS
     input_data_sync_configuration: DataSyncConfiguration = Field(
         default_factory=DataSyncConfiguration
