@@ -1,3 +1,5 @@
+import hashlib
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -29,12 +31,13 @@ from aibs_informatics_core.models.demand_execution.platform import (
 from aibs_informatics_core.models.unique_ids import UniqueID
 from aibs_informatics_core.utils.hashing import uuid_str
 from moto import mock_efs, mock_sts
-from pytest import fixture
+from pytest import fixture, mark
 
 from aibs_informatics_aws_lambda.handlers.demand.context_manager import (
     BatchEFSConfiguration,
     DemandExecutionContextManager,
     get_batch_efs_configuration,
+    get_isolated_tmp_dir_name,
     update_demand_execution_parameter_inputs,
 )
 from aibs_informatics_aws_lambda.handlers.demand.model import (
@@ -58,6 +61,10 @@ ANOTHER_EXECUTION_IMAGE = "051791135335.dkr.ecr.us-west-2.amazonaws.com/another_
 
 
 EFS_SCRATCH_MOUNT_PATH = Path("/mnt/efs")
+
+# A UUID execution id and the isolated tmp dir name derived from it.
+UUID_EXECUTION_ID = "0c1cd261-f337-459b-8194-3fa57b5ebd4a"
+UUID_EXECUTION_ID_TMP_DIR_NAME = "0c1cd261f337"
 
 
 def get_any_demand_execution(
@@ -313,6 +320,19 @@ def test__update_demand_execution_parameter_inputs__unfiltered_inputs_have_no_fi
     assert job_inputs[0].filter_config is None
 
 
+def test__get_isolated_tmp_dir_name__uuid_gives_first_12_hex_chars():
+    assert get_isolated_tmp_dir_name(UUID_EXECUTION_ID) == UUID_EXECUTION_ID_TMP_DIR_NAME
+
+
+@mark.parametrize("execution_id", [".", "staging-ingest-abc", ""])
+def test__get_isolated_tmp_dir_name__non_uuid_gives_sha256_prefix(execution_id: str):
+    actual = get_isolated_tmp_dir_name(execution_id)
+
+    assert actual == hashlib.sha256(execution_id.encode()).hexdigest()[:12]
+    # Always a 12-char hex name, so `{tmp root}/{name}` can never be the tmp root itself.
+    assert re.fullmatch(r"[0-9a-f]{12}", actual)
+
+
 def test__BatchEFSConfiguration__build__works(get_or_create_file_system, create_access_point):
     fs_id = get_or_create_file_system("fs")
     ap_id = create_access_point(fs_id, "access_point", "/opt/efs")
@@ -525,6 +545,41 @@ class DemandExecutionContextManagerTests(AwsBaseTest, Helpers):
         )
         return response["AccessPointId"]
 
+    def build_context_manager(
+        self,
+        demand_execution: DemandExecution,
+        configuration: ContextManagerConfiguration,
+        scratch_container_path: str = f"/opt/efs{EFS_SCRATCH_PATH}",
+        with_tmp_vol: bool = False,
+    ) -> DemandExecutionContextManager:
+        tmp_vol_configuration = None
+        if with_tmp_vol:
+            # Mounted at /opt/efs/tmpdir; see setUpEFS for why the access point is not /tmp.
+            tmp_vol_configuration = get_batch_efs_configuration(
+                env_base=self.env_base,
+                container_path=f"/opt/efs{EFS_TMP_PATH}dir",
+                access_point_name=EFS_TMP_ACCESS_POINT_NAME,
+                read_only=False,
+            )
+        return DemandExecutionContextManager(
+            demand_execution=demand_execution,
+            scratch_vol_configuration=get_batch_efs_configuration(
+                env_base=self.env_base,
+                container_path=scratch_container_path,
+                access_point_name=EFS_SCRATCH_ACCESS_POINT_NAME,
+                read_only=False,
+            ),
+            shared_vol_configuration=get_batch_efs_configuration(
+                env_base=self.env_base,
+                container_path=f"/opt/efs{EFS_SHARED_PATH}",
+                access_point_name=EFS_SHARED_ACCESS_POINT_NAME,
+                read_only=True,
+            ),
+            tmp_vol_configuration=tmp_vol_configuration,
+            configuration=configuration,
+            env_base=self.env_base,
+        )
+
     def test__init__with_tmp_vol_configuration(self):
         demand_execution = get_any_demand_execution(
             execution_id=(demand_id := uuid_str("123")),
@@ -586,6 +641,86 @@ class DemandExecutionContextManagerTests(AwsBaseTest, Helpers):
             decm.efs_working_path, EFSPath(f"{self.gwo_file_system_id}:/scratch/{demand_id}")
         )
         self.assertEqual(decm.efs_tmp_path, EFSPath(f"{self.gwo_file_system_id}:/scratch/tmp"))
+
+    def test__tmp_dir__tmp_vol__shared_tmp_vol_root_by_default(self):
+        demand_execution = get_any_demand_execution(
+            execution_parameters=DemandExecutionParameters(command=["cmd"]),
+        )
+        decm = self.build_context_manager(
+            demand_execution, ContextManagerConfiguration(), with_tmp_vol=True
+        )
+
+        self.assertEqual(decm.container_tmp_path, Path("/opt/efs/tmpdir"))
+        self.assertEqual(decm.efs_tmp_path, EFSPath(f"{self.gwo_file_system_id}:/tmpdir"))
+        assert decm.batch_job_builder.environment["TMPDIR"] == "/opt/efs/tmpdir"
+
+    def test__tmp_dir__isolate_tmp_dir__no_tmp_vol__is_short_id_under_scratch_tmp(self):
+        demand_execution = get_any_demand_execution(
+            execution_id=UUID_EXECUTION_ID,
+            execution_parameters=DemandExecutionParameters(command=["cmd"]),
+        )
+        decm = DemandExecutionContextManager.from_demand_execution(
+            demand_execution,
+            self.env_base,
+            configuration=ContextManagerConfiguration(isolate_tmp_dir=True),
+        )
+
+        tmp_dir_name = UUID_EXECUTION_ID_TMP_DIR_NAME
+        self.assertEqual(decm.container_tmp_path, Path(f"/opt/efs/scratch/tmp/{tmp_dir_name}"))
+        self.assertEqual(
+            decm.efs_tmp_path, EFSPath(f"{self.gwo_file_system_id}:/scratch/tmp/{tmp_dir_name}")
+        )
+        actual = decm.batch_job_builder
+        assert actual.environment["TMPDIR"] == f"/opt/efs/scratch/tmp/{tmp_dir_name}"
+        assert actual.environment["WORKING_DIR"] == f"/opt/efs/scratch/{UUID_EXECUTION_ID}"
+        assert actual.command == [
+            "/bin/bash",
+            "-c",
+            "mkdir -p ${WORKING_DIR} && mkdir -p ${TMPDIR} && cd ${WORKING_DIR} && . ${_ENVIRONMENT_FILE} && cmd",
+        ]
+
+    def test__tmp_dir__isolate_tmp_dir__tmp_vol__is_short_id_under_tmp_vol(self):
+        demand_execution = get_any_demand_execution(
+            execution_id=UUID_EXECUTION_ID,
+            execution_parameters=DemandExecutionParameters(command=["cmd"]),
+        )
+        decm = self.build_context_manager(
+            demand_execution,
+            ContextManagerConfiguration(isolate_tmp_dir=True),
+            with_tmp_vol=True,
+        )
+
+        tmp_dir_name = UUID_EXECUTION_ID_TMP_DIR_NAME
+        self.assertEqual(decm.container_tmp_path, Path(f"/opt/efs/tmpdir/{tmp_dir_name}"))
+        self.assertEqual(
+            decm.efs_tmp_path, EFSPath(f"{self.gwo_file_system_id}:/tmpdir/{tmp_dir_name}")
+        )
+        actual = decm.batch_job_builder
+        assert actual.environment["TMPDIR"] == f"/opt/efs/tmpdir/{tmp_dir_name}"
+        assert actual.command == [
+            "/bin/bash",
+            "-c",
+            "mkdir -p ${WORKING_DIR} && mkdir -p ${TMPDIR} && cd ${WORKING_DIR} && . ${_ENVIRONMENT_FILE} && cmd",
+        ]
+
+    def test__tmp_dir__isolate_tmp_dir__fits_multiprocessing_socket_path_limit(self):
+        demand_execution = get_any_demand_execution(
+            execution_id=UUID_EXECUTION_ID,
+            execution_parameters=DemandExecutionParameters(command=["cmd"]),
+        )
+        decm = self.build_context_manager(
+            demand_execution,
+            ContextManagerConfiguration(isolate_tmp_dir=True),
+            scratch_container_path="/opt/fsap-09c2bf6bdabda1ef4/scratch",
+        )
+
+        tmpdir = decm.batch_job_builder.environment["TMPDIR"]
+        # multiprocessing binds AF_UNIX sockets at $TMPDIR/pymp-XXXXXXXX/listener-XXXXXXXX and
+        # Linux allows at most 107 chars in a socket path.
+        socket_path_length = len(tmpdir) + len("/pymp-XXXXXXXX/listener-XXXXXXXX")
+        self.assertLessEqual(socket_path_length, 107)
+        # The full UUID as the dir name would be 108; keep a real margin, not just a fit.
+        self.assertGreaterEqual(107 - socket_path_length, 20)
 
     def test__batch_job_builder__always_write_mode(self):
         demand_execution = get_any_demand_execution(
@@ -1134,6 +1269,88 @@ class DemandExecutionContextManagerTests(AwsBaseTest, Helpers):
         self.assertEqual(len(actual[1].paths), 1)
         self.assertListEqual(expected[0]["paths"], actual[0].paths)
         self.assertListEqual(expected[1]["paths"], actual[1].paths)
+
+    def test__post_execution_remove_data_paths_requests__isolate_tmp_dir__no_tmp_vol(self):
+        demand_execution = get_any_demand_execution(
+            execution_id=UUID_EXECUTION_ID,
+            execution_parameters=DemandExecutionParameters(command=["cmd"]),
+        )
+        decm = DemandExecutionContextManager.from_demand_execution(
+            demand_execution,
+            self.env_base,
+            ContextManagerConfiguration(
+                isolate_tmp_dir=True, cleanup_inputs=False, cleanup_working_dir=True
+            ),
+        )
+        actual = decm.post_execution_remove_data_paths_requests
+
+        self.assertEqual(
+            [request.paths for request in actual],
+            [
+                [
+                    f"{self.gwo_file_system_id}:/scratch/{UUID_EXECUTION_ID}",
+                    f"{self.gwo_file_system_id}:/scratch/tmp/{UUID_EXECUTION_ID_TMP_DIR_NAME}",
+                ]
+            ],
+        )
+
+    def test__post_execution_remove_data_paths_requests__tmp_vol__no_isolate_tmp_dir(self):
+        demand_execution = get_any_demand_execution(
+            execution_id=(demand_id := uuid_str("123")),
+            execution_parameters=DemandExecutionParameters(command=["cmd"]),
+        )
+        decm = self.build_context_manager(
+            demand_execution,
+            ContextManagerConfiguration(cleanup_inputs=False, cleanup_working_dir=True),
+            with_tmp_vol=True,
+        )
+        actual = decm.post_execution_remove_data_paths_requests
+
+        # The shared tmp volume root must never be removed.
+        self.assertEqual(
+            [request.paths for request in actual],
+            [[f"{self.gwo_file_system_id}:/scratch/{demand_id}"]],
+        )
+
+    def test__post_execution_remove_data_paths_requests__isolate_tmp_dir__tmp_vol(self):
+        demand_execution = get_any_demand_execution(
+            execution_id=UUID_EXECUTION_ID,
+            execution_parameters=DemandExecutionParameters(command=["cmd"]),
+        )
+        decm = self.build_context_manager(
+            demand_execution,
+            ContextManagerConfiguration(
+                isolate_tmp_dir=True, cleanup_inputs=False, cleanup_working_dir=True
+            ),
+            with_tmp_vol=True,
+        )
+        actual = decm.post_execution_remove_data_paths_requests
+
+        self.assertEqual(
+            [request.paths for request in actual],
+            [
+                [
+                    f"{self.gwo_file_system_id}:/scratch/{UUID_EXECUTION_ID}",
+                    f"{self.gwo_file_system_id}:/tmpdir/{UUID_EXECUTION_ID_TMP_DIR_NAME}",
+                ]
+            ],
+        )
+
+    def test__post_execution_remove_data_paths_requests__isolate_tmp_dir__no_cleanup(self):
+        demand_execution = get_any_demand_execution(
+            execution_parameters=DemandExecutionParameters(command=["cmd"]),
+        )
+        for with_tmp_vol in (False, True):
+            with self.subTest(with_tmp_vol=with_tmp_vol):
+                decm = self.build_context_manager(
+                    demand_execution,
+                    ContextManagerConfiguration(
+                        isolate_tmp_dir=True, cleanup_inputs=False, cleanup_working_dir=False
+                    ),
+                    with_tmp_vol=with_tmp_vol,
+                )
+
+                self.assertEqual(decm.post_execution_remove_data_paths_requests, [])
 
     def test__batch_job_queue_name__works_for_valid_demand_execution(self):
         demand_execution = get_any_demand_execution(
