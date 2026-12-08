@@ -698,6 +698,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Building Documentation">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#versioned-documentation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Versioned documentation
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2284,6 +2301,50 @@ make<span class="w"> </span>docs-serve
 
 <span class="c1"># Build documentation</span>
 make<span class="w"> </span>docs-build
+</code></pre></div>
+<h3 id="versioned-documentation">Versioned documentation<a class="headerlink" href="#versioned-documentation" title="Permanent link">&para;</a></h3>
+<p>The published site keeps one entry per minor release alongside a <code>dev</code> build, using <a href="https://github.com/jimporter/mike">mike</a>. The version selector in the site header switches between them.</p>
+<table>
+<thead>
+<tr>
+<th>URL</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/</code></td>
+<td>Redirect to <code>latest/</code></td>
+</tr>
+<tr>
+<td><code>latest/</code></td>
+<td>The newest release (an alias for the highest <code>X.Y</code>)</td>
+</tr>
+<tr>
+<td><code>X.Y/</code></td>
+<td>Built from that minor version's most recent release tag</td>
+</tr>
+<tr>
+<td><code>dev/</code></td>
+<td>Built from the tip of <code>main</code></td>
+</tr>
+</tbody>
+</table>
+<p>Publishing is automatic:</p>
+<ul>
+<li>Pushes to <code>main</code> redeploy <code>dev</code> (<code>.github/workflows/publish_docs.yml</code>).</li>
+<li>A release redeploys its <code>X.Y</code> version and moves the <code>latest</code> alias (the <code>publish-docs</code> job in <code>.github/workflows/release.yml</code>). It builds from the release tag, so published docs match the released code. Patch releases refresh their minor version rather than adding an entry.</li>
+</ul>
+<p>To preview or publish by hand:</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># Serve every published version, with the version selector</span>
+make<span class="w"> </span>docs-serve-versions
+
+<span class="c1"># List published versions</span>
+make<span class="w"> </span>docs-versions
+
+<span class="c1"># Commit to gh-pages without pushing; add DOCS_PUSH=true to publish</span>
+make<span class="w"> </span>docs-deploy-dev
+make<span class="w"> </span>docs-deploy-release<span class="w"> </span><span class="nv">DOCS_VERSION</span><span class="o">=</span><span class="m">1</span>.1
 </code></pre></div>
 <h2 id="docker-development">Docker Development<a class="headerlink" href="#docker-development" title="Permanent link">&para;</a></h2>
 <p>The package includes Docker support for Lambda container build:</p>
