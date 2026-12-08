@@ -2286,6 +2286,22 @@ of using shared scratch. Useful for mutable inputs.</p>
             </td>
           </tr>
           <tr class="doc-section-item">
+            <td><code><span title="aibs_informatics_aws_lambda.handlers.demand.model.ContextManagerConfiguration.isolate_tmp_dir">isolate_tmp_dir</span></code></td>
+            <td>
+                  <code><span title="bool">bool</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>If True, give each execution its own temp directory
+(TMPDIR) instead of one shared by all executions, and remove it with
+the working directory when cleanup_working_dir is True. It is
+<code>{tmp root}/{short id}</code>, where the tmp root is the tmp volume mount
+if one is configured, otherwise <code>{scratch mount}/tmp</code>, and the short
+id is 12 hex characters derived from the execution id.</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
             <td><code><span title="aibs_informatics_aws_lambda.handlers.demand.model.ContextManagerConfiguration.env_file_write_mode">env_file_write_mode</span></code></td>
             <td>
                   <code><a class="autorefs autorefs-internal" title="EnvFileWriteMode (aibs_informatics_aws_lambda.handlers.demand.model.EnvFileWriteMode)" href="#aibs_informatics_aws_lambda.handlers.demand.model.EnvFileWriteMode">EnvFileWriteMode</a></code>
