@@ -49,11 +49,17 @@ jobs:
     timeout-minutes: 30
 
     # Gate logic:
-    #   - workflow_run events: only proceed if the triggering workflow succeeded
+    #   - workflow_run events: only proceed if the triggering workflow succeeded on a push
+    #     to this repository. The `branches: [main]` filter matches the head branch name, so
+    #     a pull request from a fork's own `main` branch would otherwise get its code built
+    #     and pushed here.
     #   - tag pushes / manual dispatch: always proceed (no workflow_run event)
     if: >
-      github.event_name != 'workflow_run' ||
-      github.event.workflow_run.conclusion == 'success'
+      github.event_name != 'workflow_run' || (
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository
+      )
 
     permissions:
       contents: read      # Required to checkout the repository
