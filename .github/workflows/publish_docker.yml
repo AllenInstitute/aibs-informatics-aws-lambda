@@ -42,6 +42,10 @@ env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
 
+# Read-only by default; the build job raises packages to write to push to ghcr.io.
+permissions:
+  contents: read
+
 jobs:
   build-and-push:
     name: Build and Push Docker Image
