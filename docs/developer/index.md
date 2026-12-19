@@ -238,10 +238,15 @@ So `1.2.0` stays `latest` while `1.3.0a1` and `1.3.0rc1` are out, and a patch su
 
 The Docker image on ghcr.io is not one of these markers.
 Its `latest` tag follows `main`: `publish_docker.yml` moves it after **Build and Test** passes on a push to `main`.
-A tag push builds the image from the tag and tags it with the version, such as `1.2.1` and `1.2` for a final release or only `1.3.0a1` for a pre-release, and never moves `latest`.
+A tag push builds the image from the tag and tags it with the version, such as `1.2.1` and `1.2` for a final release or only `1.3.0a1` for a pre-release.
+It never moves `latest` when the tagged commit has the version of `publish_docker.yml` that sets `latest=false`.
 
 On a `release/X.Y.x` branch, GitHub runs that branch's copy of **Bump Version**.
-The pre-release parts and the checks above are there only if the branch contains the version of `bump_version.yml` that added them.
+A tag pushed from that branch runs the tagged commit's copies of **Release** and `publish_docker.yml`.
+The pre-release parts and the checks above are there only if the branch contains the versions of `bump_version.yml`, `release.yml` and `publish_docker.yml` that added them.
+For example, `v1.2.0` has an older `publish_docker.yml` that adds the image's `latest` tag for every final version tag.
+On a `release/1.2.x` branch cut from `v1.2.0`, pushing `v1.2.1` after `1.3.0` is out would move the image's `latest` tag back to `1.2.1`.
+Bring these three workflow files up to date on such a branch before you tag a release from it.
 
 ### Re-running a release
 
