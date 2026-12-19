@@ -236,6 +236,10 @@ Every `latest` marker (the `latest` git tag, GitHub's latest release and the `la
 The `rank-release` action never ranks a pre-release highest and leaves pre-release tags out of the ranking.
 So `1.2.0` stays `latest` while `1.3.0a1` and `1.3.0rc1` are out, and a patch such as `1.2.1`, cut from a `release/1.2.x` branch, still moves `latest` until `1.3.0` is released.
 
+The Docker image on ghcr.io is not one of these markers.
+Its `latest` tag follows `main`: `publish_docker.yml` moves it after **Build and Test** passes on a push to `main`.
+A tag push builds the image from the tag and tags it with the version, such as `1.2.1` and `1.2` for a final release or only `1.3.0a1` for a pre-release, and never moves `latest`.
+
 On a `release/X.Y.x` branch, GitHub runs that branch's copy of **Bump Version**.
 The pre-release parts and the checks above are there only if the branch contains the version of `bump_version.yml` that added them.
 

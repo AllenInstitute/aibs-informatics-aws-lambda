@@ -91,22 +91,27 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # Generate Docker tags based on git context:
-      #   - "latest" for default branch (main)
+      #   - "latest" for default branch (main) only
       #   - branch name (e.g., "main")
       #   - PR number (e.g., "pr-123") - used for build validation only
-      #   - semver tags (e.g., "1.2.3", "1.2")
+      #   - PEP 440 version tags (e.g., "1.2.3" and "1.2"; a pre-release such as v1.3.0a1
+      #     gets only "1.3.0a1")
       #   - short SHA (e.g., "sha-abc1234")
+      # latest=false stops a version tag from also adding "latest". Otherwise a patch tagged
+      # from a release/X.Y.x branch after a newer minor is out would move "latest" back.
       - name: Extract metadata (tags, labels)
         id: meta
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          flavor: |
+            latest=false
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=ref,event=branch
             type=ref,event=pr
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=pep440,pattern={{version}}
+            type=pep440,pattern={{major}}.{{minor}}
             type=sha
 
       # Build the image; only push for non-PR events.
