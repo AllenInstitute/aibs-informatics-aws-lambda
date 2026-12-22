@@ -257,7 +257,8 @@ Before you tag a release from such a branch, bring these changes over from `main
 - The `DOCS_LATEST` variable and the `docs-deploy-release` target in the `Makefile`.
   The `v1.2.0` `Makefile` ignores `DOCS_LATEST=false`, so releasing `1.2.1` after `1.3.0` would move the `latest` docs alias back to `1.2`.
 - The `parse` and `serialize` settings in `[tool.bumpversion]` and the `[tool.bumpversion.parts.pre_l]` and `[tool.bumpversion.parts.pre_n]` tables in `pyproject.toml`.
-  Without them, **Bump Version** refuses a pre-release such as `1.2.1rc1`, though a final release such as `1.2.1` still works.
+  Without them, bump-my-version writes and tags `1.2.1` when asked for a pre-release such as `1.2.1rc1`, so **Bump Version** fails at its tag check before anything is pushed.
+  A final release such as `1.2.1` still works.
   Keep the branch's own `current_version`.
 
 ### Re-running a release
