@@ -177,6 +177,9 @@ A release takes two GitHub Actions workflows: **Bump Version** tags a new versio
     - A version that is not newer than the current one under PEP 440 ordering, where `1.3.0a1` comes before `1.3.0`.
     - A version whose `v` tag already exists.
 
+    After the bump, and before anything is pushed, the run also fails unless the bump commit's tag is exactly `v` followed by the new version.
+    This catches `[tool.bumpversion]` settings in `pyproject.toml` that make bump-my-version write a different version, such as a `parse` pattern without the pre-release parts.
+
 2. With `dry-run=false`, it commits the bump and pushes it together with the new `vX.Y.Z` tag (`vX.Y.Z{a|b|rc}N` for a pre-release) in one atomic push.
    If the branch moved in the meantime, neither is pushed; run it again.
    The push uses a short-lived token from the `AllenInstitute Package Release Bot` GitHub App, which is what lets the tag start Release and lets the push bypass the rulesets on `main` and `v*` tags.
@@ -271,7 +274,8 @@ Re-running an old release after a newer one therefore never moves anything backw
 ### Changing the release workflows
 
 The decisions the release workflows make come from shared actions in [`AllenInstitute/aibs-informatics-github-actions`](https://github.com/AllenInstitute/aibs-informatics-github-actions/tree/main/python-release), not from the workflow files.
-They include which version Bump Version bumps to, what a release tag means, how tags rank, and whether a release or a build is complete.
+They include whether Bump Version accepts a new version, what a release tag means, how tags rank, and whether a release or a build is complete.
+For `major`, `minor`, `patch`, `pre_n` and `pre_l`, the shared action asks bump-my-version for the new version, so the new version follows the `[tool.bumpversion]` settings in `pyproject.toml`.
 The workflows here fetch the inputs, call those actions, and act on their outputs.
 The actions, their logic and its tests live in that repository, along with what a calling repository needs.
 
