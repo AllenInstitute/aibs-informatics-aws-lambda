@@ -176,6 +176,9 @@ A release takes two GitHub Actions workflows: **Bump Version** tags a new versio
     - A version that is not spelled the canonical PEP 440 way, such as `1.02.0` for `1.2.0`, so that the built files carry exactly the tag's version.
     - A version that is not newer than the current one under PEP 440 ordering, where `1.3.0a1` comes before `1.3.0`.
     - A version whose `v` tag already exists.
+    - On a `release/X.Y.x` branch, a version outside the `X.Y` line: `major`, `minor`, `premajor` or `preminor`, or a `version` such as `1.3.0` on `release/1.2.x`.
+      Bump the next minor or major version on `main` instead.
+      `patch`, `prepatch` (such as `1.2.1` to `1.2.2a1`), `pre_n`, `pre_l`, `release` and a `version` in the `X.Y` line are still allowed.
 
     After the bump, and before anything is pushed, the run also fails unless the bump commit's tag is exactly `v` followed by the new version.
     This catches `[tool.bumpversion]` settings in `pyproject.toml` that make bump-my-version write a different version, such as a `parse` pattern without the pre-release parts.
