@@ -42,6 +42,10 @@ env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
 
+# Read-only by default; the build job raises packages to write to push to ghcr.io.
+permissions:
+  contents: read
+
 jobs:
   build-and-push:
     name: Build and Push Docker Image
@@ -49,11 +53,17 @@ jobs:
     timeout-minutes: 30
 
     # Gate logic:
-    #   - workflow_run events: only proceed if the triggering workflow succeeded
+    #   - workflow_run events: only proceed if the triggering workflow succeeded on a push
+    #     to this repository. The `branches: [main]` filter matches the head branch name, so
+    #     a pull request from a fork's own `main` branch would otherwise get its code built
+    #     and pushed here.
     #   - tag pushes / manual dispatch: always proceed (no workflow_run event)
     if: >
-      github.event_name != 'workflow_run' ||
-      github.event.workflow_run.conclusion == 'success'
+      github.event_name != 'workflow_run' || (
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository
+      )
 
     permissions:
       contents: read      # Required to checkout the repository
@@ -63,18 +73,9 @@ jobs:
       # For workflow_run events, checkout the SHA that was actually tested,
       # not the current HEAD (which may have moved). For other events, use github.sha.
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-
-      # Configure SSH agent and git credentials for accessing private
-      # AllenInstitute repositories during the Docker build.
-      # This step is optional - the composite action handles missing secrets gracefully.
-      - name: Set up AllenInstitute Repo Authorization
-        uses: ./.github/actions/configure-org-repo-authorization
-        with:
-          token: ${{ secrets.AI_PACKAGES_TOKEN }}
-          ssh_private_key: ${{ secrets.AIBSGITHUB_PRIVATE_KEY }}
 
       # Buildx enables advanced features like caching and multi-platform builds.
       - name: Set up Docker Buildx
@@ -83,34 +84,39 @@ jobs:
       # Skip login for PRs since we won't push the image.
       - name: Log in to GitHub Container Registry
         if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # Generate Docker tags based on git context:
-      #   - "latest" for default branch (main)
+      #   - "latest" for default branch (main) only
       #   - branch name (e.g., "main")
       #   - PR number (e.g., "pr-123") - used for build validation only
-      #   - semver tags (e.g., "1.2.3", "1.2")
+      #   - PEP 440 version tags (e.g., "1.2.3" and "1.2"; a pre-release such as v1.3.0a1
+      #     gets only "1.3.0a1")
       #   - short SHA (e.g., "sha-abc1234")
+      # latest=false stops a version tag from also adding "latest". Otherwise a patch tagged
+      # from a release/X.Y.x branch after a newer minor is out would move "latest" back.
       - name: Extract metadata (tags, labels)
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          flavor: |
+            latest=false
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=ref,event=branch
             type=ref,event=pr
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=pep440,pattern={{version}}
+            type=pep440,pattern={{major}}.{{minor}}
             type=sha
 
       # Build the image; only push for non-PR events.
       - name: Build and push Docker image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: ./docker/Dockerfile
@@ -118,9 +124,6 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          # Forward SSH agent to builder for private repo access during build
-          # (used by `RUN --mount=type=ssh` in Dockerfile). Only set if SSH agent is available.
-          ssh: ${{ env.SSH_AUTH_SOCK && format('default={0}', env.SSH_AUTH_SOCK) || '' }}
           # Use GitHub Actions cache for Docker layers to speed up rebuilds
           cache-from: type=gha
           cache-to: type=gha,mode=max
